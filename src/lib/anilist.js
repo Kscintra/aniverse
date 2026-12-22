@@ -146,6 +146,8 @@ const DETAIL_QUERY = `
       source
       studios(isMain: true) { nodes { id name } }
       trailer { id site thumbnail }
+      externalLinks { id site url type language }
+      streamingEpisodes { title thumbnail url site }
       characters(sort: [ROLE, RELEVANCE], perPage: 12) {
         edges {
           role

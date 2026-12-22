@@ -48,6 +48,16 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
   const synopsis = stripHtml(media.description);
   const studios = media.studios?.nodes?.map((s) => s.name).join(', ');
   const trailer = media.trailer;
+  const streamingLinks = [...new Map(
+    (media.externalLinks || [])
+      .filter((link) => link?.type === 'STREAMING' && /^https:\/\//i.test(link.url || ''))
+      .map((link) => [link.url, link])
+  ).values()];
+  const streamingEpisodes = [...new Map(
+    (media.streamingEpisodes || [])
+      .filter((episode) => /^https:\/\//i.test(episode?.url || ''))
+      .map((episode) => [episode.url, episode])
+  ).values()].slice(0, 12);
   const characters = (media.characters?.edges || []).filter((e) => e.node);
   const relations = (media.relations?.edges || []).filter(
     (e) => e.node?.type === 'ANIME'
@@ -164,6 +174,60 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
           ))}
         </section>
 
+        {(streamingLinks.length > 0 || streamingEpisodes.length > 0) && (
+          <section className="mt-10">
+            <h2 className="text-xl font-extrabold">📺 Onde assistir</h2>
+            <p className="mt-1 text-sm text-mut">
+              Links oficiais informados pela AniList. A disponibilidade pode variar por país e plano.
+            </p>
+            {streamingLinks.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {streamingLinks.map((link) => (
+                  <a
+                    key={link.id || link.url}
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-full bg-gradient-to-r from-neon to-neon2 px-5 py-3 text-sm font-extrabold text-white shadow-glow transition hover:opacity-90"
+                  >
+                    ▶ Assistir na {link.site}
+                  </a>
+                ))}
+              </div>
+            )}
+            {streamingEpisodes.length > 0 && (
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {streamingEpisodes.map((episode) => (
+                  <a
+                    key={episode.url}
+                    href={episode.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-3 transition hover:border-neon2"
+                  >
+                    {episode.thumbnail && (
+                      <img
+                        src={episode.thumbnail}
+                        alt=""
+                        loading="lazy"
+                        className="h-14 w-24 shrink-0 rounded-xl object-cover"
+                      />
+                    )}
+                    <span className="min-w-0">
+                      <span className="line-clamp-2 block text-sm font-bold text-gray-50">
+                        {episode.title || 'Episódio'}
+                      </span>
+                      <span className="text-xs font-semibold text-neon2">
+                        Abrir na {episode.site || 'plataforma oficial'} ↗
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {trailer?.id && trailer.site === 'youtube' && (
           <section className="mt-10">
             <h2 className="text-xl font-extrabold">🎞️ Trailer oficial</h2>
@@ -177,6 +241,14 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
                 loading="lazy"
               />
             </div>
+            <a
+              href={`https://www.youtube.com/watch?v=${trailer.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 inline-flex rounded-full border border-line bg-panel2 px-5 py-2.5 text-sm font-extrabold text-gray-100 transition hover:border-neon2"
+            >
+              ▶ Abrir trailer no YouTube
+            </a>
           </section>
         )}
 

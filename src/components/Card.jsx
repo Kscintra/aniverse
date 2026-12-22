@@ -1,7 +1,7 @@
 import React from 'react';
 import { titleOf, scoreText, FORMAT_PT, STATUS_PT, genrePt } from '../lib/anilist.js';
 
-export function AnimeCard({ media, entry, onOpen, onToggleFavorite }) {
+export const AnimeCard = React.memo(function AnimeCard({ media, entry, onOpen, onToggleFavorite }) {
   const title = titleOf(media);
   return (
     <article className="group relative w-[140px] shrink-0 snap-start sm:w-[168px]">
@@ -13,10 +13,12 @@ export function AnimeCard({ media, entry, onOpen, onToggleFavorite }) {
       >
         <div className="relative overflow-hidden rounded-2xl border border-line bg-panel shadow-card transition duration-300 group-hover:-translate-y-1 group-hover:shadow-glow">
           <img
-            src={media.coverImage?.extraLarge || media.coverImage?.large}
+            src={media.coverImage?.large || media.coverImage?.medium}
             alt={`Capa de ${title}`}
             loading="lazy"
             decoding="async"
+            width="168"
+            height="252"
             className="aspect-[2/3] w-full object-cover transition duration-500 group-hover:scale-105"
           />
           <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-xs font-bold text-amber-300 backdrop-blur">
@@ -51,7 +53,7 @@ export function AnimeCard({ media, entry, onOpen, onToggleFavorite }) {
       )}
     </article>
   );
-}
+});
 
 export function SkeletonRow() {
   return (

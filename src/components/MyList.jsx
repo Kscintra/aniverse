@@ -158,6 +158,9 @@ export default function MyList({ entries, onOpen, onOpenEpisodes, onRemove, onGo
                     src={entry.cover}
                     alt={`Capa de ${entry.title}`}
                     loading="lazy"
+                    decoding="async"
+                    width="80"
+                    height="112"
                     className="h-28 w-20 rounded-2xl object-cover"
                   />
                 </button>

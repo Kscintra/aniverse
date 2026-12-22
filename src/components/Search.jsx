@@ -49,7 +49,7 @@ export default function Search({ entries, onOpen, onToggleFavorite, initialQuery
     setError('');
     try {
       const { items: found, pageInfo } = await fetchList(buildVariables(pageNumber), {
-        ttlMs: 5 * 60 * 1000,
+        ttlMs: 15 * 60 * 1000,
       });
       if (id !== requestId.current) return;
       setItems((prev) => (append ? [...prev, ...found] : found));
@@ -83,7 +83,7 @@ export default function Search({ entries, onOpen, onToggleFavorite, initialQuery
       try {
         const { items: found } = await fetchList(
           { page: 1, perPage: 6, search: query.trim(), sort: ['SEARCH_MATCH'] },
-          { ttlMs: 5 * 60 * 1000 }
+          { ttlMs: 15 * 60 * 1000 }
         );
         setSuggestions(found);
       } catch {
@@ -123,10 +123,13 @@ export default function Search({ entries, onOpen, onToggleFavorite, initialQuery
                   className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-white/5"
                 >
                   <img
-                    src={media.coverImage?.large}
+                    src={media.coverImage?.medium || media.coverImage?.large}
                     alt=""
                     className="h-12 w-9 rounded-md object-cover"
                     loading="lazy"
+                    decoding="async"
+                    width="36"
+                    height="48"
                   />
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-gray-50">{titleOf(media)}</span>

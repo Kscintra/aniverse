@@ -1,17 +1,30 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HOME_SECTIONS, fetchList, titleOf, stripHtml, scoreText } from './lib/anilist.js';
-import { supabase, supabaseEnabled } from './lib/supabaseClient.js';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HOME_SECTIONS, fetchList, fetchDetail, fetchByIds, titleOf, stripHtml, scoreText } from './lib/anilist.js';
+import { getSupabase, supabaseEnabled } from './lib/supabaseClient.js';
 import {
   loadLocalEntries, saveLocalEntries, loadLocalProfile, saveLocalProfile,
   fetchRemoteEntries, upsertRemoteEntry, deleteRemoteEntry,
   fetchRemoteProfile, saveRemoteProfile,
 } from './lib/store.js';
 import { SectionRow, SkeletonRow, ErrorBox, GenreChips } from './components/Card.jsx';
-import Detail from './components/Detail.jsx';
-import Episodes from './components/Episodes.jsx';
-import Search from './components/Search.jsx';
-import MyList from './components/MyList.jsx';
-import Auth from './components/Auth.jsx';
+// Telas pesadas fora do pacote inicial: só baixam quando o usuário abre.
+// A home (primeira tela no celular) fica leve.
+const Detail = lazy(() => import('./components/Detail.jsx'));
+const Episodes = lazy(() => import('./components/Episodes.jsx'));
+const Search = lazy(() => import('./components/Search.jsx'));
+const MyList = lazy(() => import('./components/MyList.jsx'));
+const Auth = lazy(() => import('./components/Auth.jsx'));
+
+function ScreenFallback() {
+  return (
+    <div className="px-4 pt-6 sm:px-8" aria-busy="true" aria-label="Carregando tela">
+      <div className="skeleton h-48 rounded-3xl sm:h-64" />
+      <div className="skeleton mt-6 h-7 w-2/3 rounded" />
+      <div className="skeleton mt-3 h-4 w-full rounded" />
+      <div className="skeleton mt-2 h-4 w-5/6 rounded" />
+    </div>
+  );
+}
 
 const NAV = [
   { key: 'home', label: 'Início', icon: '🏠' },
@@ -58,11 +71,30 @@ export default function App() {
   // Supabase Auth: sessão atual + mudanças (login/logout/recuperação).
   useEffect(() => {
     if (!supabaseEnabled) return undefined;
-    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user || null));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
-    });
-    return () => listener.subscription.unsubscribe();
+    let alive = true;
+    let subscription = null;
+    // Adia a biblioteca do Supabase para depois da primeira pintura da home.
+    const start = () => {
+      getSupabase().then((supabase) => {
+        if (!alive || !supabase) return;
+        supabase.auth.getSession().then(({ data }) => {
+          if (alive) setUser(data.session?.user || null);
+        });
+        const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+          if (alive) setUser(session?.user || null);
+        });
+        subscription = listener.subscription;
+      }).catch(() => { /* sem sessão: catálogo continua aberto */ });
+    };
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(start, { timeout: 2500 })
+      : window.setTimeout(start, 800);
+    return () => {
+      alive = false;
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else window.clearTimeout(idle);
+      subscription?.unsubscribe();
+    };
   }, []);
 
   // Ao logar, carrega lista e perfil da conta; ao sair, limpa a tela.
@@ -83,12 +115,12 @@ export default function App() {
     return () => { alive = false; };
   }, [user, showToast]);
 
-  const go = (name, extra = {}) => {
+  const go = useCallback((name, extra = {}) => {
     setView({ name, ...extra });
     window.scrollTo({ top: 0 });
-  };
-  const openDetail = (id) => go('detail', { id });
-  const openEpisodes = (media) => go('episodes', { media });
+  }, []);
+  const openDetail = useCallback((id) => go('detail', { id }), [go]);
+  const openEpisodes = useCallback((media) => go('episodes', { media }), [go]);
 
   const canSave = () => {
     if (supabaseEnabled && !user) {
@@ -251,10 +283,12 @@ export default function App() {
       </header>
 
       <main>
+        <Suspense fallback={<ScreenFallback />}>
         {view.name === 'home' && (
           <Home
             entries={entries}
             onOpen={openDetail}
+            onOpenEpisodes={openEpisodes}
             onToggleFavorite={toggleFavorite}
             onGoSearch={() => go('search')}
           />
@@ -302,6 +336,7 @@ export default function App() {
             canInstall={Boolean(installPrompt)}
           />
         )}
+        </Suspense>
       </main>
 
       <footer className="mx-auto max-w-7xl px-4 pb-10 pt-4 text-center text-xs leading-relaxed text-mut sm:px-8">
@@ -352,33 +387,34 @@ export default function App() {
   );
 }
 
-function Home({ entries, onOpen, onToggleFavorite, onGoSearch }) {
+function Home({ entries, onOpen, onOpenEpisodes, onToggleFavorite, onGoSearch }) {
   const [sections, setSections] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState(0);
+  const [settled, setSettled] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [heroSynopsis, setHeroSynopsis] = useState('');
+  const [upcoming, setUpcoming] = useState([]);
 
+  // Carregamento progressivo: banner + primeiras trilhas primeiro, o resto
+  // logo depois. Cada seção aparece assim que chega, sem esperar todas.
   useEffect(() => {
     let alive = true;
-    setLoading(true);
-    setError('');
-    Promise.allSettled(
-      HOME_SECTIONS.map((section) =>
-        fetchList({ ...section.variables, perPage: 18 }).then(({ items }) => [section.key, items])
-      )
-    ).then((results) => {
-      if (!alive) return;
-      const loaded = {};
-      let firstError = '';
-      for (const result of results) {
-        if (result.status === 'fulfilled') loaded[result.value[0]] = result.value[1];
-        else if (!firstError) firstError = result.reason?.message || 'Erro ao carregar o catálogo.';
-      }
-      setSections(loaded);
-      if (!Object.keys(loaded).length) setError(firstError);
-      setLoading(false);
-    });
-    return () => { alive = false; };
+    setSections({});
+    setFailed(0);
+    setSettled(0);
+    const load = (section) =>
+      fetchList({ ...section.variables, perPage: 12 })
+        .then(({ items }) => {
+          if (alive) setSections((prev) => ({ ...prev, [section.key]: items }));
+        })
+        .catch(() => { if (alive) setFailed((n) => n + 1); })
+        .finally(() => { if (alive) setSettled((n) => n + 1); });
+
+    const primary = HOME_SECTIONS.slice(0, 3);
+    const secondary = HOME_SECTIONS.slice(3);
+    primary.forEach(load);
+    const timer = window.setTimeout(() => secondary.forEach(load), 700);
+    return () => { alive = false; window.clearTimeout(timer); };
   }, [reloadKey]);
 
   const hero = useMemo(() => {
@@ -386,35 +422,76 @@ function Home({ entries, onOpen, onToggleFavorite, onGoSearch }) {
     return popular.find((m) => m.bannerImage) || popular[0] || null;
   }, [sections]);
 
-  if (loading) {
-    return (
-      <div aria-busy="true">
-        <div className="skeleton h-[52vh] min-h-[340px] w-full" />
-        {HOME_SECTIONS.slice(0, 3).map((section) => (
-          <div key={section.key} className="mt-8">
-            <div className="skeleton mx-4 h-6 w-56 rounded sm:mx-8" />
-            <div className="mt-3"><SkeletonRow /></div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  // A lista não traz sinopse (payload leve); busca só a do destaque, com cache.
+  useEffect(() => {
+    if (!hero?.id) return undefined;
+    let alive = true;
+    fetchDetail(hero.id)
+      .then((detail) => { if (alive) setHeroSynopsis(stripHtml(detail?.description)); })
+      .catch(() => { if (alive) setHeroSynopsis(''); });
+    return () => { alive = false; };
+  }, [hero?.id]);
 
-  if (error) {
+  // Continuar assistindo: direto da lista/progresso, sem requisição nova.
+  const continueWatching = useMemo(
+    () =>
+      Object.values(entries)
+        .filter((e) => e.status === 'watching' || (e.progress > 0 && e.status !== 'completed' && e.status !== 'dropped'))
+        .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+        .slice(0, 12),
+    [entries]
+  );
+  const watchingIdsKey = continueWatching.map((e) => e.media_id).join(',');
+
+  // Calendário leve: próximos episódios de quem está assistindo (1 consulta, cacheada).
+  useEffect(() => {
+    if (!watchingIdsKey) { setUpcoming([]); return undefined; }
+    let alive = true;
+    fetchByIds(watchingIdsKey.split(',').map(Number))
+      .then((items) => {
+        if (!alive) return;
+        setUpcoming(
+          items
+            .filter((m) => m.nextAiringEpisode?.airingAt)
+            .sort((a, b) => a.nextAiringEpisode.airingAt - b.nextAiringEpisode.airingAt)
+            .slice(0, 5)
+        );
+      })
+      .catch(() => { if (alive) setUpcoming([]); });
+    return () => { alive = false; };
+  }, [watchingIdsKey]);
+
+  const allFailed = settled >= HOME_SECTIONS.length && !Object.keys(sections).length;
+  const firstLoading = !hero && settled < 3;
+
+  if (allFailed) {
     return (
       <div className="pt-6">
-        <ErrorBox message={error} onRetry={() => setReloadKey((k) => k + 1)} />
+        <ErrorBox
+          message="A AniList não respondeu agora. Confira sua internet e tente de novo."
+          onRetry={() => setReloadKey((k) => k + 1)}
+        />
       </div>
     );
   }
 
   return (
     <div>
-      {hero && (
+      {firstLoading ? (
+        <div aria-busy="true">
+          <div className="skeleton h-[52vh] min-h-[340px] w-full" />
+          <div className="mt-8">
+            <div className="skeleton mx-4 h-6 w-56 rounded sm:mx-8" />
+            <div className="mt-3"><SkeletonRow /></div>
+          </div>
+        </div>
+      ) : hero && (
         <section className="relative overflow-hidden">
           <img
-            src={hero.bannerImage || hero.coverImage?.extraLarge}
+            src={hero.bannerImage || hero.coverImage?.large}
             alt=""
+            decoding="async"
+            fetchpriority="high"
             className="h-[56vh] min-h-[380px] w-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/45 to-transparent" />
@@ -430,9 +507,11 @@ function Home({ entries, onOpen, onToggleFavorite, onGoSearch }) {
                 {hero.seasonYear && <span>{hero.seasonYear}</span>}
                 {hero.episodes && <span>{hero.episodes} episódios</span>}
               </p>
-              <p className="mt-3 line-clamp-3 max-w-2xl leading-relaxed text-gray-200">
-                {stripHtml(hero.description)}
-              </p>
+              {heroSynopsis && (
+                <p className="mt-3 line-clamp-3 max-w-2xl leading-relaxed text-gray-200">
+                  {heroSynopsis}
+                </p>
+              )}
               <div className="mt-4 hidden sm:block">
                 <GenreChips genres={hero.genres?.slice(0, 4)} />
               </div>
@@ -442,7 +521,7 @@ function Home({ entries, onOpen, onToggleFavorite, onGoSearch }) {
                   onClick={() => onOpen(hero.id)}
                   className="rounded-full bg-gradient-to-r from-neon to-neon2 px-7 py-3.5 font-extrabold text-white shadow-glow transition hover:opacity-90"
                 >
-                  Ver detalhes
+                  ▶ Ver detalhes e player
                 </button>
                 <button
                   type="button"
@@ -464,16 +543,129 @@ function Home({ entries, onOpen, onToggleFavorite, onGoSearch }) {
         </section>
       )}
 
-      {HOME_SECTIONS.map((section) => (
-        <SectionRow
-          key={section.key}
-          title={section.title}
-          items={sections[section.key]}
-          entries={entries}
-          onOpen={onOpen}
-          onToggleFavorite={onToggleFavorite}
-        />
-      ))}
+      {continueWatching.length > 0 && (
+        <section className="mt-8 animate-fadeUp" aria-label="Continuar assistindo">
+          <h2 className="px-4 text-lg font-extrabold tracking-tight sm:px-8 sm:text-xl">
+            ▶️ Continuar assistindo
+          </h2>
+          <div className="no-scrollbar mt-3 flex snap-x gap-4 overflow-x-auto px-4 pb-2 sm:px-8">
+            {continueWatching.map((entry) => {
+              const total = entry.total_episodes;
+              const percent = total ? Math.min(100, Math.round(((entry.progress || 0) / total) * 100)) : 0;
+              return (
+                <article key={entry.media_id} className="w-[220px] shrink-0 snap-start">
+                  <button
+                    type="button"
+                    onClick={() => onOpen(entry.media_id)}
+                    className="group block w-full text-left"
+                    aria-label={`Continuar ${entry.title}`}
+                  >
+                    <span className="relative block overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
+                      {entry.cover && (
+                        <img
+                          src={entry.cover}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          width="220"
+                          height="124"
+                          className="aspect-video w-full object-cover object-top transition duration-500 group-hover:scale-105"
+                        />
+                      )}
+                      <span className="absolute inset-0 grid place-items-center bg-black/25">
+                        <span className="grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-neon to-neon2 text-lg text-white shadow-glow">
+                          ▶
+                        </span>
+                      </span>
+                      {total > 0 && (
+                        <span className="absolute inset-x-0 bottom-0 h-1.5 bg-black/60">
+                          <span className="block h-full bg-gradient-to-r from-neon to-neon2" style={{ width: `${percent}%` }} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="mt-2 line-clamp-1 block text-sm font-bold text-gray-50">{entry.title}</span>
+                    <span className="text-xs font-semibold text-sky-300">
+                      {entry.progress > 0
+                        ? `Parou no episódio ${entry.progress}${total ? ` de ${total}` : ''} · próximo: ${entry.progress + 1}`
+                        : 'Começar agora'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenEpisodes({
+                        id: entry.media_id,
+                        title: { romaji: entry.title },
+                        coverImage: { large: entry.cover },
+                        episodes: total,
+                      })
+                    }
+                    className="mt-1.5 text-xs font-extrabold text-neon2 hover:underline"
+                  >
+                    ✓ Marcar episódio assistido
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+
+          {upcoming.length > 0 && (
+            <div className="mx-4 mt-4 rounded-3xl border border-neon/30 bg-neon/10 p-4 sm:mx-8 sm:p-5">
+              <h3 className="font-extrabold">📅 Próximos episódios</h3>
+              <ul className="mt-3 space-y-2">
+                {upcoming.map((media) => (
+                  <li key={media.id}>
+                    <button
+                      type="button"
+                      onClick={() => onOpen(media.id)}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-black/30 px-4 py-3 text-left transition hover:bg-black/50"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold">{titleOf(media)}</span>
+                        <span className="block text-xs text-purple-200">
+                          Episódio {media.nextAiringEpisode.episode}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-sm font-bold text-sky-300">
+                        {new Date(media.nextAiringEpisode.airingAt * 1000).toLocaleString('pt-BR', {
+                          weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+                        })}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
+      {HOME_SECTIONS.map((section) =>
+        sections[section.key] ? (
+          <SectionRow
+            key={section.key}
+            title={section.title}
+            items={sections[section.key]}
+            entries={entries}
+            onOpen={onOpen}
+            onToggleFavorite={onToggleFavorite}
+          />
+        ) : settled < HOME_SECTIONS.length ? (
+          <div key={section.key} className="mt-8" aria-hidden="true">
+            <div className="skeleton mx-4 h-6 w-56 rounded sm:mx-8" />
+            <div className="mt-3"><SkeletonRow /></div>
+          </div>
+        ) : null
+      )}
+
+      {failed > 0 && Object.keys(sections).length > 0 && (
+        <p className="px-4 pt-6 text-center text-sm text-mut sm:px-8">
+          Algumas seções não carregaram agora (limite da AniList).{' '}
+          <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="font-extrabold text-neon2 hover:underline">
+            Tentar de novo
+          </button>
+        </p>
+      )}
     </div>
   );
 }

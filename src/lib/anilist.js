@@ -2,8 +2,40 @@
 // Dados reais de catálogo. A AniList fornece metadados, não vídeos de episódios.
 
 const ENDPOINT = 'https://graphql.anilist.co';
-const CACHE_PREFIX = 'aniverse:anilist:';
+const CACHE_PREFIX = 'aniverse:anilist:v2:';
+const MAX_CACHE_ENTRIES = 60;
 const memoryCache = new Map();
+const inFlight = new Map();
+
+// Chave curta (hash) para o cache não gastar espaço do aparelho com a query inteira.
+function cacheKey(query, variables) {
+  const raw = JSON.stringify({ query, variables });
+  let hash = 5381;
+  for (let i = 0; i < raw.length; i += 1) hash = ((hash << 5) + hash + raw.charCodeAt(i)) | 0;
+  return `${(hash >>> 0).toString(36)}-${raw.length}`;
+}
+
+function pruneCache() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(CACHE_PREFIX)) keys.push(key);
+      // Limpa o cache antigo (v1, chaves gigantes) uma única vez.
+      else if (key?.startsWith('aniverse:anilist:')) localStorage.removeItem(key);
+    }
+    if (keys.length <= MAX_CACHE_ENTRIES) return;
+    const dated = keys
+      .map((key) => {
+        try { return [key, JSON.parse(localStorage.getItem(key))?.expires || 0]; }
+        catch { return [key, 0]; }
+      })
+      .sort((a, b) => a[1] - b[1]);
+    dated.slice(0, keys.length - MAX_CACHE_ENTRIES).forEach(([key]) => localStorage.removeItem(key));
+  } catch {
+    /* cache indisponível: segue sem ele */
+  }
+}
 
 function cacheGet(key) {
   const hit = memoryCache.get(key);
@@ -28,6 +60,7 @@ function cacheSet(key, data, ttlMs) {
   memoryCache.set(key, entry);
   try {
     localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
+    pruneCache();
   } catch {
     /* armazenamento cheio: mantém só em memória */
   }
@@ -39,12 +72,21 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Executa uma query GraphQL com cache, retry em 429 (limite da AniList)
  * e mensagens de erro em português.
  */
-export async function gql(query, variables = {}, { ttlMs = 10 * 60 * 1000, cache = true } = {}) {
-  const key = JSON.stringify({ query, variables });
+export function gql(query, variables = {}, { ttlMs = 30 * 60 * 1000, cache = true } = {}) {
+  const key = cacheKey(query, variables);
   if (cache) {
     const cached = cacheGet(key);
-    if (cached) return cached;
+    if (cached) return Promise.resolve(cached);
+    // Dedupe: telas pedindo a mesma coisa ao mesmo tempo = 1 requisição só.
+    if (inFlight.has(key)) return inFlight.get(key);
   }
+  const promise = gqlNetwork(query, variables, key, ttlMs, cache)
+    .finally(() => inFlight.delete(key));
+  if (cache) inFlight.set(key, promise);
+  return promise;
+}
+
+async function gqlNetwork(query, variables, key, ttlMs, cache) {
 
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -103,6 +145,24 @@ const MEDIA_FIELDS = `
   nextAiringEpisode { episode airingAt }
 `;
 
+// Campos enxutos para listas/cards: sem sinopse (pesada) e sem capa extraLarge.
+// A sinopse completa só vem na tela de detalhes (1 anime), não em 100+ cards.
+const LIST_FIELDS = `
+  id
+  title { romaji english native }
+  coverImage { large medium color }
+  bannerImage
+  averageScore
+  popularity
+  episodes
+  format
+  status
+  season
+  seasonYear
+  genres
+  nextAiringEpisode { episode airingAt }
+`;
+
 const LIST_QUERY = `
   query ($page: Int, $perPage: Int, $sort: [MediaSort], $status: MediaStatus,
          $format: MediaFormat, $genre: String, $search: String,
@@ -113,7 +173,7 @@ const LIST_QUERY = `
             format: $format, genre: $genre, search: $search,
             seasonYear: $seasonYear, season: $season,
             averageScore_greater: $minScore, id_in: $idIn) {
-        ${MEDIA_FIELDS}
+        ${LIST_FIELDS}
       }
     }
   }
@@ -177,7 +237,7 @@ const DETAIL_QUERY = `
 `;
 
 export async function fetchDetail(id) {
-  const data = await gql(DETAIL_QUERY, { id }, { ttlMs: 30 * 60 * 1000 });
+  const data = await gql(DETAIL_QUERY, { id }, { ttlMs: 60 * 60 * 1000 });
   return data.Media;
 }
 
@@ -185,7 +245,7 @@ export async function fetchByIds(ids) {
   if (!ids?.length) return [];
   const { items } = await fetchList(
     { idIn: ids.slice(0, 50), perPage: 50, sort: ['POPULARITY_DESC'] },
-    { ttlMs: 5 * 60 * 1000 }
+    { ttlMs: 15 * 60 * 1000 }
   );
   return items;
 }

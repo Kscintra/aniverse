@@ -4,6 +4,7 @@ import {
   FORMAT_PT, STATUS_PT, SEASON_PT,
 } from '../lib/anilist.js';
 import { GenreChips, ErrorBox } from './Card.jsx';
+import Player from './Player.jsx';
 
 const ACTION_BUTTONS = [
   { status: 'completed', label: '✅ Já assisti' },
@@ -47,17 +48,11 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
   const title = titleOf(media);
   const synopsis = stripHtml(media.description);
   const studios = media.studios?.nodes?.map((s) => s.name).join(', ');
-  const trailer = media.trailer;
   const streamingLinks = [...new Map(
     (media.externalLinks || [])
       .filter((link) => link?.type === 'STREAMING' && /^https:\/\//i.test(link.url || ''))
       .map((link) => [link.url, link])
   ).values()];
-  const streamingEpisodes = [...new Map(
-    (media.streamingEpisodes || [])
-      .filter((episode) => /^https:\/\//i.test(episode?.url || ''))
-      .map((episode) => [episode.url, episode])
-  ).values()].slice(0, 12);
   const characters = (media.characters?.edges || []).filter((e) => e.node);
   const relations = (media.relations?.edges || []).filter(
     (e) => e.node?.type === 'ANIME'
@@ -82,7 +77,7 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
     <div className="animate-fadeUp pb-10">
       <div className="relative">
         {media.bannerImage ? (
-          <img src={media.bannerImage} alt="" className="h-56 w-full object-cover sm:h-80" />
+          <img src={media.bannerImage} alt="" decoding="async" fetchpriority="high" className="h-56 w-full object-cover sm:h-80" />
         ) : (
           <div className="h-40 w-full bg-gradient-to-r from-neon/40 via-panel to-neon2/30 sm:h-56" />
         )}
@@ -101,6 +96,9 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
           <img
             src={media.coverImage?.extraLarge || media.coverImage?.large}
             alt={`Capa de ${title}`}
+            decoding="async"
+            width="192"
+            height="288"
             className="w-36 shrink-0 self-start rounded-2xl border border-line shadow-card sm:w-48"
           />
           <div className="min-w-0">
@@ -157,6 +155,8 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
           </div>
         </div>
 
+        <Player media={media} entry={entry} onOpenEpisodes={onOpenEpisodes} />
+
         {synopsis && (
           <section className="mt-8">
             <h2 className="text-xl font-extrabold">Sinopse</h2>
@@ -174,7 +174,7 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
           ))}
         </section>
 
-        {(streamingLinks.length > 0 || streamingEpisodes.length > 0) && (
+        {streamingLinks.length > 0 && (
           <section className="mt-10">
             <h2 className="text-xl font-extrabold">📺 Onde assistir</h2>
             <p className="mt-1 text-sm text-mut">
@@ -195,60 +195,6 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
                 ))}
               </div>
             )}
-            {streamingEpisodes.length > 0 && (
-              <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                {streamingEpisodes.map((episode) => (
-                  <a
-                    key={episode.url}
-                    href={episode.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-3 transition hover:border-neon2"
-                  >
-                    {episode.thumbnail && (
-                      <img
-                        src={episode.thumbnail}
-                        alt=""
-                        loading="lazy"
-                        className="h-14 w-24 shrink-0 rounded-xl object-cover"
-                      />
-                    )}
-                    <span className="min-w-0">
-                      <span className="line-clamp-2 block text-sm font-bold text-gray-50">
-                        {episode.title || 'Episódio'}
-                      </span>
-                      <span className="text-xs font-semibold text-neon2">
-                        Abrir na {episode.site || 'plataforma oficial'} ↗
-                      </span>
-                    </span>
-                  </a>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {trailer?.id && trailer.site === 'youtube' && (
-          <section className="mt-10">
-            <h2 className="text-xl font-extrabold">🎞️ Trailer oficial</h2>
-            <div className="mt-3 aspect-video overflow-hidden rounded-3xl border border-line bg-black">
-              <iframe
-                title={`Trailer oficial de ${title}`}
-                src={`https://www.youtube-nocookie.com/embed/${trailer.id}`}
-                className="h-full w-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                loading="lazy"
-              />
-            </div>
-            <a
-              href={`https://www.youtube.com/watch?v=${trailer.id}`}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-3 inline-flex rounded-full border border-line bg-panel2 px-5 py-2.5 text-sm font-extrabold text-gray-100 transition hover:border-neon2"
-            >
-              ▶ Abrir trailer no YouTube
-            </a>
           </section>
         )}
 
@@ -262,6 +208,9 @@ export default function Detail({ id, entry, entries, onBack, onOpen, onToggleFav
                     src={node.image?.large}
                     alt={node.name?.full || 'Personagem'}
                     loading="lazy"
+                    decoding="async"
+                    width="96"
+                    height="128"
                     className="aspect-[3/4] w-full rounded-2xl border border-line object-cover"
                   />
                   <figcaption className="mt-1 line-clamp-2 text-xs font-semibold text-gray-200">
@@ -301,6 +250,9 @@ function RelatedRow({ title, items, entries, onOpen }) {
               src={item.coverImage?.large}
               alt={`Capa de ${titleOf(item)}`}
               loading="lazy"
+              decoding="async"
+              width="120"
+              height="180"
               className="aspect-[2/3] w-full rounded-2xl border border-line object-cover transition group-hover:scale-[1.03]"
             />
             <span className="mt-1 line-clamp-2 block text-xs font-semibold text-gray-200">

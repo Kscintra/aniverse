@@ -2,7 +2,7 @@
 // Com Supabase configurado: Auth + tabela user_anime com RLS por usuário.
 // Sem Supabase: modo local no aparelho (localStorage), para testar antes.
 
-import { supabase, supabaseEnabled } from './supabaseClient.js';
+import { getSupabase, supabaseEnabled } from './supabaseClient.js';
 
 export const LIST_STATUSES = [
   { key: 'watching', label: 'Assistindo', icon: '🔄' },
@@ -53,6 +53,7 @@ export function saveLocalProfile(profile) {
 // ---------- Supabase ----------
 
 export async function fetchRemoteEntries(userId) {
+  const supabase = await getSupabase();
   const { data, error } = await supabase
     .from('user_anime')
     .select('media_id,title,cover,status,favorite,progress,total_episodes,updated_at')
@@ -64,6 +65,7 @@ export async function fetchRemoteEntries(userId) {
 }
 
 export async function upsertRemoteEntry(userId, entry) {
+  const supabase = await getSupabase();
   const { error } = await supabase.from('user_anime').upsert(
     {
       user_id: userId,
@@ -82,6 +84,7 @@ export async function upsertRemoteEntry(userId, entry) {
 }
 
 export async function deleteRemoteEntry(userId, mediaId) {
+  const supabase = await getSupabase();
   const { error } = await supabase
     .from('user_anime')
     .delete()
@@ -91,6 +94,7 @@ export async function deleteRemoteEntry(userId, mediaId) {
 }
 
 export async function fetchRemoteProfile(userId) {
+  const supabase = await getSupabase();
   const { data, error } = await supabase
     .from('profiles')
     .select('display_name,avatar_url')
@@ -104,6 +108,7 @@ export async function fetchRemoteProfile(userId) {
 }
 
 export async function saveRemoteProfile(userId, profile) {
+  const supabase = await getSupabase();
   const { error } = await supabase.from('profiles').upsert({
     id: userId,
     display_name: profile.displayName || null,

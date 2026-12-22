@@ -36,8 +36,11 @@ export default function Episodes({ media, entry, onBack, onOpenDetail, onSetProg
 
       <div className="mt-5 flex gap-4">
         <img
-          src={media.coverImage?.extraLarge || media.coverImage?.large || entry?.cover}
+          src={media.coverImage?.large || entry?.cover}
           alt=""
+          decoding="async"
+          width="128"
+          height="192"
           className="w-24 shrink-0 rounded-2xl border border-line object-cover sm:w-32"
         />
         <div className="min-w-0">

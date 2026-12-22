@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { supabase } from '../lib/supabaseClient.js';
+import { getSupabase } from '../lib/supabaseClient.js';
 
 const inputClass =
   'w-full rounded-xl border border-line bg-panel2 px-4 py-3 text-white placeholder:text-mut';
@@ -38,7 +38,7 @@ export default function Auth({ supabaseEnabled, user, profile, onSaveProfile, on
     event.preventDefault();
     if (mode === 'signup') {
       run(async () => {
-        const { data, error: err } = await supabase.auth.signUp({ email, password });
+        const { data, error: err } = await (await getSupabase()).auth.signUp({ email, password });
         if (err) throw err;
         if (data.session) {
           setMessage('Conta criada e login feito. Bem-vindo ao AniVerse! 🎉');
@@ -49,7 +49,7 @@ export default function Auth({ supabaseEnabled, user, profile, onSaveProfile, on
       });
     } else if (mode === 'reset') {
       run(async () => {
-        const { error: err } = await supabase.auth.resetPasswordForEmail(email, {
+        const { error: err } = await (await getSupabase()).auth.resetPasswordForEmail(email, {
           redirectTo: window.location.origin,
         });
         if (err) throw err;
@@ -57,7 +57,7 @@ export default function Auth({ supabaseEnabled, user, profile, onSaveProfile, on
       });
     } else {
       run(async () => {
-        const { error: err } = await supabase.auth.signInWithPassword({ email, password });
+        const { error: err } = await (await getSupabase()).auth.signInWithPassword({ email, password });
         if (err) throw err;
         setMessage('Login feito! Sua lista agora sincroniza com sua conta.');
       });
@@ -92,6 +92,9 @@ export default function Auth({ supabaseEnabled, user, profile, onSaveProfile, on
             <img
               src={profile.avatarUrl}
               alt="Seu avatar"
+              decoding="async"
+              width="64"
+              height="64"
               className="h-16 w-16 rounded-full border-2 border-neon object-cover"
             />
           ) : (
@@ -238,7 +241,7 @@ export default function Auth({ supabaseEnabled, user, profile, onSaveProfile, on
           <button
             type="button"
             disabled={busy}
-            onClick={() => run(async () => { await supabase.auth.signOut(); setMessage('Você saiu da conta.'); })}
+            onClick={() => run(async () => { await (await getSupabase()).auth.signOut(); setMessage('Você saiu da conta.'); })}
             className="mt-4 rounded-full border border-line bg-panel2 px-6 py-3 font-bold transition hover:border-rose-400 hover:text-rose-300"
           >
             Sair da conta
